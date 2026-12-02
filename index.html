@@ -208,6 +208,16 @@ select.filter:focus{outline:none;border-color:var(--blue)}
 .agenda-btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
 .agenda-btns .btn{flex:1 1 150px;min-width:0;white-space:normal;text-align:center;line-height:1.25}
 .chk-done-lbl{font-size:11.5px;color:var(--ok);margin-top:4px}
+/* Cobro en el evento (lo confirma la administradora; el staff solo ve esto) */
+.cobro-box{margin-top:10px;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.35}
+.cobro-box b.amt{display:block;font-size:20px;margin-top:2px}
+.cobro-si{background:#FFF4E5;border:1.5px solid #F0A43A;color:#8A4B00}
+.cobro-no{background:#E8F6EE;border:1.5px solid #3BAA6B;color:#1E6B42}
+.cobro-pend{background:#F2F4F7;border:1.5px dashed #98A2B3;color:#475467}
+.cobro-opts{display:flex;flex-direction:column;gap:8px}
+.form-field .cobro-opts label{display:flex;align-items:center;gap:9px;font-size:13.5px;font-weight:500;color:var(--ink);margin:0;cursor:pointer;flex-wrap:wrap}
+.form-field .cobro-opts input[type=radio]{width:17px;height:17px;padding:0;margin:0;flex:none}
+.form-field .cobro-opts input[type=number]{width:150px;padding:7px 10px}
 .cot-item{display:grid;grid-template-columns:1fr 68px 100px 92px 34px;gap:8px;align-items:center;margin-bottom:8px}
 .cot-item .ci-imp{font-weight:600;font-size:13px;text-align:right;color:var(--navy)}
 .cot-item .rm{width:34px;height:38px;border-radius:8px;background:var(--danger-bg);color:var(--danger);display:flex;align-items:center;justify-content:center;border:0;cursor:pointer}
@@ -718,6 +728,21 @@ async function mediaUpload(path, blob){
 function mapsUrl(e){ if(e.mapa_url) return e.mapa_url; const q=[e.direccion,'Monterrey N.L.'].filter(Boolean).join(', '); return 'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(q||e.cliente||''); }
 function lightbox(url){ const lb=el(`<div class="lightbox"><img src="${url}"></div>`); lb.onclick=()=>lb.remove(); document.body.appendChild(lb); }
 const FORMAS_PAGO=['Efectivo','Transferencia','Tarjeta','Depósito','Otro'];
+// Cobro en el evento: lo confirma la administradora (Ana). El staff solo ve esto, nunca el total.
+// cobro_estado: 'cobrar' (cobrar cobro_monto) | 'no_cobrar' (ya pagó) | vacío = por confirmar
+const cobroInfo = (e)=>{
+  const est=e&&e.cobro_estado;
+  if(est==='cobrar') return {estado:'cobrar', monto:Math.max(0,Number(e.cobro_monto)||0)};
+  if(est==='no_cobrar') return {estado:'no_cobrar', monto:0};
+  return {estado:'pendiente', monto:0};
+};
+function cobroStaffHtml(e){
+  const c=cobroInfo(e), por=e.cobro_conf_por?` · confirmó ${esc(e.cobro_conf_por)}`:'';
+  if(e.recogido&&e.forma_pago) return `<div class="cobro-box cobro-no">✓ Cobro registrado al recoger: <b>${esc(e.forma_pago)}</b>${e.pago_final?` · ${money(e.pago_final)}`:''}</div>`;
+  if(c.estado==='cobrar') return `<div class="cobro-box cobro-si">💵 <b>COBRAR AL CLIENTE</b><b class="amt">${money(c.monto)}</b><span style="font-size:11.5px">Confirmado por administración${por}</span></div>`;
+  if(c.estado==='no_cobrar') return `<div class="cobro-box cobro-no">✓ <b>NO COBRAR</b> — el cliente ya pagó<br><span style="font-size:11.5px">Confirmado por administración${por}</span></div>`;
+  return `<div class="cobro-box cobro-pend">⏳ <b>Cobro por confirmar</b><br>No cobres nada hasta que Ana confirme. Si llegas al evento y sigue así, llámale.</div>`;
+}
 function cleanCotRow(r){ const {items,cotizacion_items,...rest}=r; if(rest.folio==null) delete rest.folio; return rest; }
 
 /* ---------- Helpers de negocio ---------- */
@@ -831,6 +856,24 @@ function renderDashboard(c){
   }
   c.appendChild(wrap);
   $('#ndash').onclick=()=>openEventoModal();
+  // Cobros por confirmar (próximos días): Ana decide si el staff cobra y cuánto
+  const hastaCob=addDaysISO(hoy,AGENDA_PROX);
+  const porConfCobro=activos.filter(e=>e.fecha>=hoy&&e.fecha<=hastaCob&&!e.cobro_estado).sort((a,b)=>a.fecha.localeCompare(b.fecha));
+  if(porConfCobro.length){
+    const w3=el(`<div class="card" style="padding:20px;margin-top:16px"><div class="section-head"><h3>Cobros por confirmar (${porConfCobro.length})</h3></div><div class="muted" style="font-size:12.5px;margin:-6px 0 10px">Eventos de los próximos ${AGENDA_PROX} días. Confirma si el staff debe cobrar; ellos solo ven el monto que confirmes aquí, no el total.</div><div class="t-wrap"><table><thead><tr><th>Cliente</th><th>Fecha</th><th style="text-align:right">Saldo según sistema</th><th style="text-align:right">Confirmar</th></tr></thead><tbody></tbody></table></div></div>`);
+    const tb3=$('tbody',w3);
+    porConfCobro.forEach(e=>{
+      const sal=saldo(e);
+      const tr=el(`<tr><td><b style="cursor:pointer" class="op">${esc(e.cliente)}</b></td><td>${fmtFecha(e.fecha)}</td><td style="text-align:right;color:${sal>0?'var(--warn)':'var(--ok)'};font-weight:600">${sal>0?money(sal):'Liquidado'}</td><td style="text-align:right;white-space:nowrap">${sal>0?`<button class="btn btn-sm btn-primary cb-si">Cobrar ${money(sal)}</button> `:''}<button class="btn btn-sm btn-ghost cb-no">Ya pagó</button> <button class="btn btn-sm btn-ghost cb-otro">Otro monto</button></td></tr>`);
+      $('.op',tr).onclick=()=>openEventoModal(e);
+      const conf=async(patch)=>{ try{ await Store.patchEvento(e.id,{...patch,cobro_conf_por:state.user.name,cobro_conf_en:new Date().toISOString()}); toast('Cobro confirmado','ok'); render(); }catch(err){ toast('No se pudo guardar: '+(err&&err.message||''),'err'); } };
+      const si=$('.cb-si',tr); if(si) si.onclick=()=>conf({cobro_estado:'cobrar',cobro_monto:sal});
+      $('.cb-no',tr).onclick=()=>conf({cobro_estado:'no_cobrar',cobro_monto:null});
+      $('.cb-otro',tr).onclick=()=>openEventoModal(e);
+      tb3.appendChild(tr);
+    });
+    c.appendChild(w3);
+  }
   const sinRecoger=activos.filter(e=>e.fecha<hoy&&!e.recogido).sort((a,b)=>b.fecha.localeCompare(a.fecha));
   if(sinRecoger.length){
     const w2=el(`<div class="card" style="padding:20px;margin-top:16px"><div class="section-head"><h3>Recolecciones sin registrar (${sinRecoger.length})</h3></div><div class="muted" style="font-size:12.5px;margin:-6px 0 10px">Eventos pasados que el staff no marcó como recogidos. Después de ${AGENDA_ATRASO} días ya no les aparecen en su agenda; ábrelos para cerrarlos.</div><div class="t-wrap"><table><thead><tr><th>Cliente</th><th>Fecha</th><th>Staff</th><th style="text-align:right">Saldo</th></tr></thead><tbody></tbody></table></div></div>`);
@@ -1488,7 +1531,6 @@ function renderAgenda(c){
     const day=el(`<div class="driver-day"><div class="dh">${svg('cal',16)} ${f===hoy?'Hoy · ':''}${fmtFechaLarga(f)}${f<hoy?' <span class="badge b-cancelado">Falta recoger</span>':''}</div></div>`);
     groups[f].forEach(e=>{
       const danos=(e.fotos||[]).filter(f=>f.tipo==='dano');
-      const saldo=Math.max(0,(Number(e.total)||0)-(Number(e.anticipo)||0));
       const job=el(`<div class="job">
         <div class="jt"><b>${esc(e.cliente)}</b><span class="badge b-${e.estatus}">${STATUS[e.estatus].label}</span></div>
         <div class="addr">${svg('clock',15)} ${esc(e.hora||'Hora por confirmar')}</div>
@@ -1507,7 +1549,7 @@ function renderAgenda(c){
           <button class="btn btn-sm ${e.entregado?'check-done':'check-todo'}" data-firma="entrega">${e.entregado?'✓ Entregado (firmado)':'Registrar entrega + firma'}</button>
           <button class="btn btn-sm ${e.recogido?'check-done':'check-todo'}" data-firma="recoge">${e.recogido?'✓ Recogido (firmado)':'Registrar recolección + firma'}</button>
         </div>
-        ${saldo>0&&!e.recogido?`<div class="chk-done-lbl" style="color:var(--warn)">Saldo pendiente ${money(saldo)} — al registrar la recolección podrás capturar la forma de pago.</div>`:''}
+        ${cobroStaffHtml(e)}
       </div>`);
       $('.ubic',job).onclick=()=>window.open(mapsUrl(e),'_blank','noopener');
       const casaimg=$('.casaimg',job); if(casaimg) casaimg.onclick=()=>lightbox(e.foto_casa_url);
@@ -1562,7 +1604,12 @@ function openFirmaModal(e, tipo, forceEdit){
   const urlPrev = esEntrega?e.firma_entrega_url:e.firma_recoge_url;
   const nomPrev = (esEntrega?e.firma_entrega_nombre:e.firma_recoge_nombre)||e.cliente||'';
   const comPrev = (esEntrega?e.comentario_entrega:e.comentario_recoge)||'';
-  const saldo = Math.max(0,(Number(e.total)||0)-(Number(e.anticipo)||0));
+  const esAdmin = state.user.role!=='chofer';
+  const cob = cobroInfo(e);
+  // El staff solo ve lo que Ana confirmó; la administración ve el saldo real.
+  const montoSug = esAdmin ? Math.max(0,(Number(e.total)||0)-(Number(e.anticipo)||0)) : cob.monto;
+  const cobroLbl = esAdmin ? (montoSug>0?` (saldo ${money(montoSug)})`:'')
+    : (cob.estado==='cobrar'?` — cobrar ${money(cob.monto)}`:(cob.estado==='no_cobrar'?' — no cobrar, ya pagó':' — por confirmar con Ana'));
 
   // ---- Modo ver (ya firmado) ----
   if(yaHecho && !forceEdit){
@@ -1584,16 +1631,17 @@ function openFirmaModal(e, tipo, forceEdit){
   }
 
   // ---- Modo captura ----
-  const fpDef = e.forma_pago||'Efectivo';
+  const fpDef = e.forma_pago||(cob.estado==='no_cobrar'&&!esAdmin?'Otro':'Efectivo');
   const modal=el(`<div class="overlay"><div class="modal">
     <div class="modal-head"><h3>${titulo}</h3><button class="x">${svg('x',18)}</button></div>
     <div class="modal-body">
       <div class="form-field"><label>Nombre de quien ${esEntrega?'recibe':'entrega el mobiliario'}</label><input id="fi_nom" value="${esc(nomPrev)}" placeholder="Nombre del cliente"></div>
       ${!esEntrega?`
-      <div class="form-field"><label>Forma de pago del saldo${saldo>0?` (pendiente ${money(saldo)})`:''}</label>
+      ${!esAdmin?cobroStaffHtml(e):''}
+      <div class="form-field" style="margin-top:10px"><label>Forma de pago${cobroLbl}</label>
         <div class="pay-seg" id="fi_pago">${FORMAS_PAGO.map(fp=>`<label class="${fp===fpDef?'on':''}"><input type="radio" name="fpago" value="${fp}" ${fp===fpDef?'checked':''}><span>${fp}</span></label>`).join('')}</div>
       </div>
-      <div class="form-field"><label>Monto cobrado ahora (MXN)</label><input type="number" id="fi_monto" min="0" value="${e.pago_final!=null&&e.recogido?e.pago_final:(saldo||0)}"><div class="hint">Se suma a lo pagado del evento y baja el saldo en Finanzas.</div></div>
+      <div class="form-field"><label>Monto cobrado ahora (MXN)</label><input type="number" id="fi_monto" min="0" value="${e.pago_final!=null&&e.recogido?e.pago_final:(montoSug||0)}"><div class="hint">${esAdmin?'Se suma a lo pagado del evento y baja el saldo en Finanzas.':(cob.estado==='cobrar'?'Captura lo que te pagó el cliente.':'Déjalo en 0 si no cobraste nada.')}</div></div>
       `:''}
       <div class="form-field"><label>Comentarios del cliente (opcional)</label><textarea id="fi_com" rows="2" placeholder="Ej. Todo en orden / faltó una silla / se manchó un mantel...">${esc(comPrev)}</textarea></div>
       <label style="font-size:12.5px;color:var(--muted)">Firma del cliente (con el dedo)</label>
@@ -1685,6 +1733,14 @@ function openEventoModal(ev){
         <div class="form-field"><label>Anticipo pagado (MXN)</label><input type="number" id="f_ant" value="${e.anticipo||0}" min="0"></div>
       </div>
       <div class="summary" id="sumBox"></div>
+      <div class="form-field" style="margin-top:14px"><label>Cobro en el evento (esto es lo único que ve el staff)</label>
+        <div class="cobro-opts" id="f_cobro">
+          <label><input type="radio" name="cobro" value="" ${!e.cobro_estado?'checked':''}> ⏳ Por confirmar <span class="muted" style="font-size:12px">(el staff ve "no cobres, llama a Ana")</span></label>
+          <label><input type="radio" name="cobro" value="cobrar" ${e.cobro_estado==='cobrar'?'checked':''}> 💵 Cobrar en el evento: <input type="number" id="f_cobroMonto" min="0" value="${e.cobro_estado==='cobrar'?(Number(e.cobro_monto)||0):''}" placeholder="Monto"></label>
+          <label><input type="radio" name="cobro" value="no_cobrar" ${e.cobro_estado==='no_cobrar'?'checked':''}> ✓ No cobrar, el cliente ya pagó</label>
+        </div>
+        <div class="hint" id="f_cobroHint">${e.cobro_conf_por?`Última confirmación: ${esc(e.cobro_conf_por)}${e.cobro_conf_en?' · '+fmtFecha(String(e.cobro_conf_en).slice(0,10)):''}`:'El staff nunca ve el total del evento, solo lo que confirmes aquí.'}</div>
+      </div>
       <div class="form-field" style="margin-top:14px"><label>Notas / instrucciones para logística</label><textarea id="f_notas" placeholder="Ej. Montaje 3 hrs antes, acceso por portón trasero...">${esc(e.notas)}</textarea></div>
     </div>
     <div class="modal-foot">
@@ -1742,9 +1798,11 @@ function openEventoModal(ev){
     $('#sugTotal',modal).textContent = sug>0?`Sugerido según mobiliario: ${money(sug)}`:'';
     const total=+$('#f_total',modal).value||0, ant=+$('#f_ant',modal).value||0;
     const sal=Math.max(0,total-ant);
+    const cm=$('#f_cobroMonto',modal); if(cm&&cm.value===''&&!$('#f_cobro input[value=cobrar]',modal).checked) cm.placeholder=sal>0?String(sal):'Monto';
     $('#sumBox',modal).innerHTML=`<div class="r"><span>Total del evento</span><b>${money(total)}</b></div><div class="r"><span>Anticipo</span><span style="color:var(--ok)">${money(ant)}</span></div><div class="r tot"><span>Saldo pendiente</span><span class="saldo">${money(sal)}</span></div>`;
   };
   $('#addItem',modal).onclick=()=>{ e.items.push({mob_id:'',cantidad:1}); drawItems(); };
+  $('#f_cobroMonto',modal).onfocus=()=>{ const r=$('#f_cobro input[value=cobrar]',modal); r.checked=true; if($('#f_cobroMonto',modal).value===''){ const sal=Math.max(0,(+$('#f_total',modal).value||0)-(+$('#f_ant',modal).value||0)); if(sal>0) $('#f_cobroMonto',modal).value=sal; } };
   $('#f_total',modal).oninput=recalc; $('#f_ant',modal).oninput=recalc;
   $('#f_fecha',modal).onchange=drawItems;
   drawItems(); recalc();
@@ -1766,6 +1824,18 @@ function openEventoModal(ev){
       mapa_url:$('#f_mapa',modal).value.trim()||null,
       items:e.items.filter(it=>it.mob_id)
     });
+    const cobSel=(modal.querySelector('#f_cobro input[name=cobro]:checked')||{}).value||'';
+    const total=+$('#f_total',modal).value||0, ant=+$('#f_ant',modal).value||0;
+    let cobMonto=null;
+    if(cobSel==='cobrar'){
+      const raw=$('#f_cobroMonto',modal).value;
+      cobMonto= raw===''? Math.max(0,total-ant) : Math.max(0,+raw||0);
+      if(!(cobMonto>0)){ toast('Escribe cuánto debe cobrar el staff, o marca "No cobrar"','err'); $('#f_cobroMonto',modal).focus(); return; }
+    }
+    const cobCambio = (cobSel||null)!==(ev&&ev.cobro_estado||null) || (cobSel==='cobrar' && Number(cobMonto)!==Number(ev&&ev.cobro_monto));
+    e.cobro_estado = cobSel||null;
+    e.cobro_monto = cobSel==='cobrar'?cobMonto:null;
+    if(cobCambio){ e.cobro_conf_por = cobSel?state.user.name:null; e.cobro_conf_en = cobSel?new Date().toISOString():null; }
     await Store.saveEvento(e);
     toast(isNew?'Evento creado':'Cambios guardados','ok'); close(); render();
   };
